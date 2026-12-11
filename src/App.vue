@@ -1,13 +1,16 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { toast } from 'vue3-toastify'
+import { supabase } from './lib/supabase'
 import { useAuth } from './composables/useAuth'
 import { useWorkLogs } from './composables/useWorkLogs'
+import { usePayRates } from './composables/usePayRates'
 import LoginView from './components/LoginView.vue'
 import AppHeader from './components/AppHeader.vue'
 import TodayCheckInCard from './components/TodayCheckInCard.vue'
 import AttendanceCard from './components/AttendanceCard.vue'
 import PushReminderCard from './components/PushReminderCard.vue'
+import FortnightSummaryCard from './components/FortnightSummaryCard.vue'
 import CalendarView from './components/CalendarView.vue'
 import SettingsView from './components/SettingsView.vue'
 import EditLogModal from './components/EditLogModal.vue'
@@ -17,6 +20,7 @@ const { user, authLoading, signInWithGoogle, signOut } = useAuth()
 
 const {
   today,
+  recentLogs,
   monthLogs,
   loading,
   loadingMonth,
@@ -34,6 +38,17 @@ const {
   changeMonth,
   handleAnswer,
 } = useWorkLogs()
+
+const {
+  fullDayAmount,
+  halfDayAmount,
+  savingRates,
+  fetchRates,
+  saveRates,
+  getFortnightSummary,
+  buildWhatsAppSummary,
+  copyWhatsAppSummary,
+} = usePayRates(supabase, user)
 
 const activeTab = ref('inicio')
 const editingLog = ref(null)
@@ -55,8 +70,8 @@ function closeEditDay() {
   editingLog.value = null
 }
 
-async function confirmEditDay(nextWorked, workDate) {
-  const ok = await handleAnswer(nextWorked, workDate)
+async function confirmEditDay(nextShiftOrWorked, workDate) {
+  const ok = await handleAnswer(nextShiftOrWorked, workDate)
   if (ok) editingLog.value = null
 }
 
@@ -78,7 +93,7 @@ watch(
   user,
   async (currentUser) => {
     if (currentUser) {
-      await Promise.all([loadRecentLogs(), loadMonthLogs()])
+      await Promise.all([fetchRates(), loadRecentLogs(), loadMonthLogs()])
       await handleQueryAnswer()
     }
   },
@@ -118,8 +133,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             :loading="loading"
             :has-answered-today="hasAnsweredToday"
             :today-log="todayLog"
-            :is-saving="savingDate === today"
-            @answer="(worked) => handleAnswer(worked, today)"
+            :is-saving="Boolean(savingDate)"
+            :full-day-amount="fullDayAmount"
+            :half-day-amount="halfDayAmount"
+            @answer="handleAnswer"
           />
 
           <AttendanceCard
@@ -144,9 +161,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           @select-day="openEditDay"
         />
 
+        <template v-else-if="activeTab === 'historial'">
+          <FortnightSummaryCard
+            :logs="recentLogs"
+            :full-day-amount="fullDayAmount"
+            :half-day-amount="halfDayAmount"
+            :get-fortnight-summary="getFortnightSummary"
+            :build-whats-app-summary="buildWhatsAppSummary"
+            :copy-whats-app-summary="copyWhatsAppSummary"
+          />
+        </template>
+
         <SettingsView
           v-else-if="activeTab === 'ajustes'"
           :user="user"
+          :full-day-amount="fullDayAmount"
+          :half-day-amount="halfDayAmount"
+          :saving-rates="savingRates"
+          @save-rates="saveRates"
           @logout="signOut"
         />
       </main>
@@ -156,6 +188,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         :is-saving="Boolean(savingDate)"
         @close="closeEditDay"
         @confirm="confirmEditDay"
+        :full-day-amount="fullDayAmount"
+        :half-day-amount="halfDayAmount"
       />
 
       <BottomNav

@@ -1,7 +1,18 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { toast } from 'vue3-toastify'
-import { Smartphone, Monitor, Bell, Trash2, LogOut, Plus, CheckCircle2 } from 'lucide-vue-next'
+import {
+  Smartphone,
+  Monitor,
+  Bell,
+  Trash2,
+  LogOut,
+  Plus,
+  CheckCircle2,
+  Coins,
+  Save,
+  RotateCcw,
+} from 'lucide-vue-next'
 import {
   subscribeDeviceToPush,
   checkDeviceSubscription,
@@ -9,12 +20,16 @@ import {
   removeUserDevice,
   getDeviceInfo,
 } from '../lib/push'
+import { formatCop } from '../composables/usePayRates'
 
 const props = defineProps({
   user: { type: Object, required: true },
+  fullDayAmount: { type: Number, default: 60000 },
+  halfDayAmount: { type: Number, default: 35000 },
+  savingRates: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['logout'])
+const emit = defineEmits(['logout', 'save-rates'])
 
 const devices = ref([])
 const loadingDevices = ref(true)
@@ -22,6 +37,26 @@ const currentEndpoint = ref(null)
 const isCurrentSubscribed = ref(false)
 const registering = ref(false)
 const customDeviceName = ref(getDeviceInfo().name)
+
+const fullInput = ref(props.fullDayAmount)
+const halfInput = ref(props.halfDayAmount)
+
+watch(
+  () => [props.fullDayAmount, props.halfDayAmount],
+  ([nextFull, nextHalf]) => {
+    fullInput.value = nextFull
+    halfInput.value = nextHalf
+  }
+)
+
+function handleSaveRates() {
+  emit('save-rates', Number(fullInput.value), Number(halfInput.value))
+}
+
+function resetDefaultRates() {
+  fullInput.value = 60000
+  halfInput.value = 35000
+}
 
 async function loadDevices() {
   loadingDevices.value = true
@@ -69,7 +104,7 @@ onMounted(loadDevices)
   <div class="space-y-5">
     <header>
       <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">Ajustes</h1>
-      <p class="mt-1 text-sm text-slate-400">Cuenta y dispositivos vinculados.</p>
+      <p class="mt-1 text-sm text-slate-400">Cuenta, tarifas por jornada y dispositivos vinculados.</p>
     </header>
 
     <!-- Perfil del usuario -->
@@ -96,6 +131,76 @@ onMounted(loadDevices)
       >
         <LogOut class="size-3.5" />
         Salir
+      </button>
+    </section>
+
+    <!-- Tarifas por jornada (COP) -->
+    <section class="rounded-3xl border border-white/10 bg-panel p-5 space-y-4">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <Coins class="size-5 text-amber-300" />
+          <h2 class="text-base font-semibold">Tarifas por jornada (COP)</h2>
+        </div>
+
+        <button
+          type="button"
+          @click="resetDefaultRates"
+          class="press flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.08] cursor-pointer"
+          title="Restablecer valores base ($60.000 y $35.000)"
+        >
+          <RotateCcw class="size-3.5" />
+          Base
+        </button>
+      </div>
+
+      <p class="text-xs text-slate-400">
+        Configura cuánto ganas por día completo y por medio día. Se aplica al cálculo de tus quincenas (1–15 y 16–fin de mes).
+      </p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="settings-full-day" class="block text-xs font-semibold text-slate-300 mb-1.5">
+            Día completo ($ COP)
+          </label>
+          <input
+            id="settings-full-day"
+            v-model.number="fullInput"
+            type="number"
+            min="0"
+            step="500"
+            class="w-full rounded-xl border border-white/10 bg-panel-2 px-3.5 py-2.5 text-sm font-semibold text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+          />
+          <p class="mt-1 text-[11px] text-slate-400">
+            Vista previa: {{ formatCop(fullInput || 0) }}
+          </p>
+        </div>
+
+        <div>
+          <label for="settings-half-day" class="block text-xs font-semibold text-slate-300 mb-1.5">
+            Medio día ($ COP)
+          </label>
+          <input
+            id="settings-half-day"
+            v-model.number="halfInput"
+            type="number"
+            min="0"
+            step="500"
+            class="w-full rounded-xl border border-white/10 bg-panel-2 px-3.5 py-2.5 text-sm font-semibold text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+          />
+          <p class="mt-1 text-[11px] text-slate-400">
+            Vista previa: {{ formatCop(halfInput || 0) }}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        :disabled="savingRates"
+        @click="handleSaveRates"
+        class="press flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-400 px-4 py-2.5 text-sm font-bold text-emerald-950 hover:bg-emerald-300 disabled:opacity-50 cursor-pointer"
+      >
+        <Save class="size-4" stroke-width="2.5" />
+        {{ savingRates ? 'Guardando tarifas...' : 'Guardar tarifas' }}
       </button>
     </section>
 

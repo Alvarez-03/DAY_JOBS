@@ -4,6 +4,30 @@ import { supabase } from '../lib/supabase'
 import { getTodayLocalDate, saveWorkLog } from '../lib/push'
 import { formatDateKey, getMonthRange, parseLocalDate } from '../utils/dateFormat'
 
+const VALID_SHIFTS = ['full', 'half', 'none']
+
+export function normalizeShiftType(logOrValue) {
+  if (typeof logOrValue === 'string' && VALID_SHIFTS.includes(logOrValue)) {
+    return logOrValue
+  }
+  if (typeof logOrValue === 'boolean') {
+    return logOrValue ? 'full' : 'none'
+  }
+  if (logOrValue && typeof logOrValue === 'object') {
+    if (VALID_SHIFTS.includes(logOrValue.shift_type)) {
+      return logOrValue.shift_type
+    }
+    if (typeof logOrValue.worked === 'boolean') {
+      return logOrValue.worked ? 'full' : 'none'
+    }
+  }
+  return 'none'
+}
+
+export function isWorkedShift(shiftType) {
+  return shiftType === 'full' || shiftType === 'half'
+}
+
 export function useWorkLogs() {
   const today = ref(getTodayLocalDate())
   const recentLogs = ref([])
@@ -27,7 +51,8 @@ export function useWorkLogs() {
     recentLogs.value.filter((l) => l.work_date.startsWith(currentMonthPrefix.value))
   )
   const currentMonthYes = computed(
-    () => currentMonthLogs.value.filter((l) => l.worked).length
+    () =>
+      currentMonthLogs.value.filter((l) => isWorkedShift(normalizeShiftType(l))).length
   )
   const currentMonthTotal = computed(() => currentMonthLogs.value.length)
   const currentMonthPercent = computed(() =>
@@ -44,7 +69,16 @@ export function useWorkLogs() {
       const dt = new Date(y, m - 1, d - i)
       const key = formatDateKey(dt.getFullYear(), dt.getMonth(), dt.getDate())
       const log = recentLogs.value.find((l) => l.work_date === key)
-      out.push({ key, state: log ? (log.worked ? 'yes' : 'no') : 'none' })
+      if (!log) {
+        out.push({ key, state: 'none', shiftType: null })
+      } else {
+        const shift = normalizeShiftType(log)
+        out.push({
+          key,
+          state: isWorkedShift(shift) ? 'yes' : 'no',
+          shiftType: shift,
+        })
+      }
     }
     return out
   })
@@ -53,14 +87,17 @@ export function useWorkLogs() {
     loading.value = true
     const { data, error } = await supabase
       .from('work_logs')
-      .select('id, work_date, worked')
+      .select('id, work_date, worked, shift_type')
       .order('work_date', { ascending: false })
-      .limit(45)
+      .limit(60)
 
     if (error) {
       toast.error('No se pudieron cargar los registros')
     } else {
-      recentLogs.value = data || []
+      recentLogs.value = (data || []).map((row) => ({
+        ...row,
+        shift_type: normalizeShiftType(row),
+      }))
     }
     loading.value = false
   }
@@ -71,7 +108,7 @@ export function useWorkLogs() {
 
     const { data, error } = await supabase
       .from('work_logs')
-      .select('id, work_date, worked')
+      .select('id, work_date, worked, shift_type')
       .gte('work_date', start)
       .lte('work_date', end)
       .order('work_date', { ascending: true })
@@ -79,7 +116,10 @@ export function useWorkLogs() {
     if (error) {
       toast.error('No se pudo cargar el calendario del mes')
     } else {
-      monthLogs.value = data || []
+      monthLogs.value = (data || []).map((row) => ({
+        ...row,
+        shift_type: normalizeShiftType(row),
+      }))
     }
     loadingMonth.value = false
   }
@@ -91,17 +131,66 @@ export function useWorkLogs() {
     loadMonthLogs(selectedYear.value, selectedMonth.value)
   }
 
-  async function handleAnswer(worked, workDate = today.value) {
+  function syncLocalLog(savedRow) {
+    const normalized = {
+      ...savedRow,
+      shift_type: normalizeShiftType(savedRow),
+    }
+
+    const rIdx = recentLogs.value.findIndex((item) => item.work_date === normalized.work_date)
+    if (rIdx >= 0) {
+      recentLogs.value[rIdx] = { ...recentLogs.value[rIdx], ...normalized }
+    } else {
+      recentLogs.value.unshift(normalized)
+    }
+
+    const mIdx = monthLogs.value.findIndex((item) => item.work_date === normalized.work_date)
+    if (mIdx >= 0) {
+      monthLogs.value[mIdx] = { ...monthLogs.value[mIdx], ...normalized }
+    }
+  }
+
+  // Soporta tanto `handleAnswer('full' | 'half' | 'none', date)` como booleano `true | false`
+  async function handleAnswer(shiftOrWorked, workDate = today.value) {
     if (savingDate.value) return false
     savingDate.value = workDate
 
+    const shiftType = normalizeShiftType(shiftOrWorked)
+    const worked = isWorkedShift(shiftType)
+
     try {
-      await saveWorkLog(worked, workDate)
-      toast.success(
-        worked
-          ? `Guardado: Sí trabajó (${workDate})`
-          : `Guardado: No trabajó (${workDate})`
-      )
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      if (user?.id) {
+        const { data, error } = await supabase
+          .from('work_logs')
+          .upsert(
+            {
+              user_id: user.id,
+              work_date: workDate,
+              worked,
+              shift_type: shiftType,
+            },
+            { onConflict: 'user_id,work_date' }
+          )
+          .select('id, work_date, worked, shift_type')
+          .single()
+
+        if (error) throw error
+        syncLocalLog(data)
+      } else {
+        await saveWorkLog(worked, workDate)
+      }
+
+      const labelMap = {
+        full: 'Día completo',
+        half: 'Medio día',
+        none: 'No trabajado',
+      }
+      toast.success(`Guardado: ${labelMap[shiftType]} (${workDate})`)
+
       await Promise.all([
         loadRecentLogs(),
         loadMonthLogs(selectedYear.value, selectedMonth.value),

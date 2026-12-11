@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
-import { ChevronLeft, ChevronRight, Check, X } from 'lucide-vue-next'
-import { buildMonthCells, formatMonthTitle } from '../utils/dateFormat'
+import { ChevronLeft, ChevronRight, Check, X, Clock } from 'lucide-vue-next'
+import { buildMonthCells, formatMonthTitle, resolveLogShift } from '../utils/dateFormat'
 
 const props = defineProps({
   year: { type: Number, required: true },
@@ -21,7 +21,9 @@ const monthTitle = computed(() => formatMonthTitle(props.year, props.month))
 const logsMap = computed(() => {
   const map = new Map()
   for (const item of props.logs) {
-    map.set(item.work_date, item)
+    if (!item?.work_date) continue
+    const key = String(item.work_date).slice(0, 10)
+    map.set(key, item)
   }
   return map
 })
@@ -30,19 +32,40 @@ const cells = computed(() =>
   buildMonthCells(props.year, props.month, logsMap.value, props.today)
 )
 
-const yesCount = computed(() => props.logs.filter((l) => l.worked).length)
-const noCount = computed(() => props.logs.filter((l) => !l.worked).length)
-const totalAnswered = computed(() => yesCount.value + noCount.value)
-const attendancePercent = computed(() =>
-  totalAnswered.value ? Math.round((yesCount.value / totalAnswered.value) * 100) : 0
+const fullDaysCount = computed(
+  () => props.logs.filter((l) => resolveLogShift(l) === 'full').length
 )
+const halfDaysCount = computed(
+  () => props.logs.filter((l) => resolveLogShift(l) === 'half').length
+)
+const noDaysCount = computed(
+  () => props.logs.filter((l) => resolveLogShift(l) === 'none').length
+)
+const totalWorkedDays = computed(() => fullDaysCount.value + halfDaysCount.value)
+const totalAnswered = computed(
+  () => fullDaysCount.value + halfDaysCount.value + noDaysCount.value
+)
+const attendancePercent = computed(() =>
+  totalAnswered.value ? Math.round((totalWorkedDays.value / totalAnswered.value) * 100) : 0
+)
+
+function getStatusAriaLabel(status) {
+  if (status === 'full') return 'Día completo'
+  if (status === 'half') return 'Medio día'
+  if (status === 'none') return 'No trabajó'
+  if (status === 'today-pending') return 'Hoy sin responder'
+  if (status === 'future') return 'Día futuro'
+  return 'Sin registro'
+}
 
 function handleCellClick(cell) {
   if (cell.isFuture || props.savingDate) return
+  const shiftType = resolveLogShift(cell.log)
   emit('select-day', {
     id: cell.log?.id ?? null,
     work_date: cell.dateKey,
-    worked: cell.log ? cell.log.worked : null,
+    shift_type: shiftType,
+    worked: shiftType === 'full' || shiftType === 'half' ? true : shiftType === 'none' ? false : null,
   })
 }
 </script>
@@ -52,7 +75,7 @@ function handleCellClick(cell) {
     <!-- Título de la pantalla -->
     <header>
       <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">Calendario</h1>
-      <p class="mt-1 text-sm text-slate-400">Tu mes de un vistazo. Toca un día para editarlo.</p>
+      <p class="mt-1 text-sm text-slate-400">Tu mes de un vistazo. Toca un día para cambiarlo.</p>
     </header>
 
     <!-- Selector de mes -->
@@ -108,23 +131,15 @@ function handleCellClick(cell) {
             type="button"
             :disabled="cell.isFuture || Boolean(savingDate)"
             @click="handleCellClick(cell)"
-            :aria-label="`${cell.dateKey}: ${
-              cell.status === 'yes'
-                ? 'Sí trabajó'
-                : cell.status === 'no'
-                  ? 'No trabajó'
-                  : cell.status === 'today-pending'
-                    ? 'Hoy sin responder'
-                    : cell.status === 'future'
-                      ? 'Día futuro'
-                      : 'Sin registro'
-            }`"
+            :aria-label="`${cell.dateKey}: ${getStatusAriaLabel(cell.status)}`"
             class="press flex h-14 flex-col items-center justify-center gap-1 rounded-xl border text-xs transition-colors"
             :class="{
               'border-emerald-400/25 bg-emerald-400/[0.08] text-slate-100 hover:border-emerald-400/50 hover:bg-emerald-400/[0.14] cursor-pointer':
-                cell.status === 'yes',
+                cell.status === 'full',
+              'border-emerald-300/25 bg-emerald-400/[0.04] text-slate-100 hover:border-emerald-300/45 hover:bg-emerald-400/[0.10] cursor-pointer':
+                cell.status === 'half',
               'border-rose-400/25 bg-rose-400/[0.08] text-slate-100 hover:border-rose-400/50 hover:bg-rose-400/[0.14] cursor-pointer':
-                cell.status === 'no',
+                cell.status === 'none',
               'border-emerald-400/60 bg-emerald-400/[0.06] text-white ring-1 ring-emerald-400/20 hover:bg-emerald-400/[0.12] cursor-pointer':
                 cell.status === 'today-pending',
               'border-white/[0.06] bg-panel text-slate-200 hover:border-white/20 hover:bg-white/[0.05] cursor-pointer':
@@ -135,16 +150,23 @@ function handleCellClick(cell) {
           >
             <span class="font-bold tabular-nums leading-none">{{ cell.day }}</span>
 
-            <!-- Marca por forma y color -->
+            <!-- Marca por tipo de jornada -->
             <span
-              v-if="cell.status === 'yes'"
+              v-if="cell.status === 'full'"
               class="grid size-4 place-items-center rounded-full bg-emerald-400 text-emerald-950"
             >
               <Check class="size-2.5" stroke-width="3.5" aria-hidden="true" />
             </span>
 
             <span
-              v-else-if="cell.status === 'no'"
+              v-else-if="cell.status === 'half'"
+              class="inline-flex h-4 items-center justify-center rounded-full border border-emerald-300/40 bg-emerald-400/15 px-1.5 text-[9px] font-extrabold leading-none text-emerald-200"
+            >
+              1/2
+            </span>
+
+            <span
+              v-else-if="cell.status === 'none'"
               class="grid size-4 place-items-center rounded-full bg-rose-400 text-rose-950"
             >
               <X class="size-2.5" stroke-width="3.5" aria-hidden="true" />
@@ -163,13 +185,22 @@ function handleCellClick(cell) {
       </div>
     </div>
 
-    <!-- Leyenda (distingue por forma y color) -->
+    <!-- Leyenda -->
     <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-300">
       <div class="flex items-center gap-1.5">
         <span class="grid size-4 place-items-center rounded-full bg-emerald-400 text-emerald-950">
           <Check class="size-2.5" stroke-width="3.5" aria-hidden="true" />
         </span>
-        <span>Sí trabajó</span>
+        <span>Día completo</span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <span
+          class="inline-flex h-4 items-center justify-center rounded-full border border-emerald-300/40 bg-emerald-400/15 px-1.5 text-[9px] font-extrabold leading-none text-emerald-200"
+        >
+          1/2
+        </span>
+        <span>Medio día</span>
       </div>
 
       <div class="flex items-center gap-1.5">
@@ -194,13 +225,15 @@ function handleCellClick(cell) {
       aria-label="Resumen del mes"
     >
       <div class="px-2">
-        <p class="text-2xl font-extrabold tabular-nums text-emerald-400">{{ yesCount }}</p>
-        <p class="mt-1 text-xs text-slate-400">Días sí</p>
+        <p class="text-2xl font-extrabold tabular-nums text-emerald-400">{{ totalWorkedDays }}</p>
+        <p class="mt-1 text-xs text-slate-400">
+          Trabajados ({{ fullDaysCount }}D · {{ halfDaysCount }}½)
+        </p>
       </div>
 
       <div class="px-2">
-        <p class="text-2xl font-extrabold tabular-nums text-rose-400">{{ noCount }}</p>
-        <p class="mt-1 text-xs text-slate-400">Días no</p>
+        <p class="text-2xl font-extrabold tabular-nums text-rose-400">{{ noDaysCount }}</p>
+        <p class="mt-1 text-xs text-slate-400">No trabajó</p>
       </div>
 
       <div class="px-2">

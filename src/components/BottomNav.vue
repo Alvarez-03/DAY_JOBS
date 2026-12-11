@@ -10,7 +10,7 @@ const emit = defineEmits(['select'])
 const navItems = [
   { id: 'inicio', label: 'Inicio', icon: Home, enabled: true },
   { id: 'calendario', label: 'Calendario', icon: Calendar, enabled: true },
-  { id: 'historial', label: 'Historial', icon: History, enabled: false },
+  { id: 'historial', label: 'Historial', icon: History, enabled: true },
   { id: 'ajustes', label: 'Ajustes', icon: SlidersHorizontal, enabled: true },
 ]
 </script>
