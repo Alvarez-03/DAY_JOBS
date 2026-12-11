@@ -1,14 +1,19 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { toast } from 'vue3-toastify'
+import { useAuth } from './composables/useAuth'
 import { useWorkLogs } from './composables/useWorkLogs'
+import LoginView from './components/LoginView.vue'
 import AppHeader from './components/AppHeader.vue'
 import TodayCheckInCard from './components/TodayCheckInCard.vue'
 import AttendanceCard from './components/AttendanceCard.vue'
 import PushReminderCard from './components/PushReminderCard.vue'
 import CalendarView from './components/CalendarView.vue'
+import SettingsView from './components/SettingsView.vue'
 import EditLogModal from './components/EditLogModal.vue'
 import BottomNav from './components/BottomNav.vue'
+
+const { user, authLoading, signInWithGoogle, signOut } = useAuth()
 
 const {
   today,
@@ -69,70 +74,94 @@ async function handleQueryAnswer() {
   }
 }
 
-onMounted(async () => {
-  window.addEventListener('keydown', onKeydown)
-  await Promise.all([loadRecentLogs(), loadMonthLogs()])
-  await handleQueryAnswer()
-})
+watch(
+  user,
+  async (currentUser) => {
+    if (currentUser) {
+      await Promise.all([loadRecentLogs(), loadMonthLogs()])
+      await handleQueryAnswer()
+    }
+  },
+  { immediate: true }
+)
 
+onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
   <div class="min-h-dvh text-slate-100 antialiased">
-    <main
-      class="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:gap-5 sm:px-6 sm:pt-10"
-    >
-      <!-- Pantalla Inicio -->
-      <template v-if="activeTab === 'inicio'">
-        <AppHeader
+    <!-- Cargando sesión -->
+    <div v-if="authLoading" class="flex min-h-dvh items-center justify-center">
+      <div class="skeleton h-12 w-40"></div>
+    </div>
+
+    <!-- Pantalla de Login con Google -->
+    <LoginView
+      v-else-if="!user"
+      @login="signInWithGoogle"
+    />
+
+    <!-- App Autenticada -->
+    <template v-else>
+      <main
+        class="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:gap-5 sm:px-6 sm:pt-10"
+      >
+        <template v-if="activeTab === 'inicio'">
+          <AppHeader
+            :today="today"
+            :yes-days="currentMonthYes"
+            :total-days="currentMonthTotal"
+          />
+
+          <TodayCheckInCard
+            :loading="loading"
+            :has-answered-today="hasAnsweredToday"
+            :today-log="todayLog"
+            :is-saving="savingDate === today"
+            @answer="(worked) => handleAnswer(worked, today)"
+          />
+
+          <AttendanceCard
+            :today="today"
+            :attendance-percent="currentMonthPercent"
+            :recent-strip="recentStrip"
+          />
+
+          <PushReminderCard />
+        </template>
+
+        <CalendarView
+          v-else-if="activeTab === 'calendario'"
+          :year="selectedYear"
+          :month="selectedMonth"
+          :logs="monthLogs"
+          :loading="loadingMonth"
           :today="today"
-          :yes-days="currentMonthYes"
-          :total-days="currentMonthTotal"
+          :saving-date="savingDate"
+          @prev-month="changeMonth(-1)"
+          @next-month="changeMonth(1)"
+          @select-day="openEditDay"
         />
 
-        <TodayCheckInCard
-          :loading="loading"
-          :has-answered-today="hasAnsweredToday"
-          :today-log="todayLog"
-          :is-saving="savingDate === today"
-          @answer="(worked) => handleAnswer(worked, today)"
+        <SettingsView
+          v-else-if="activeTab === 'ajustes'"
+          :user="user"
+          @logout="signOut"
         />
+      </main>
 
-        <AttendanceCard
-          :today="today"
-          :attendance-percent="currentMonthPercent"
-          :recent-strip="recentStrip"
-        />
-
-        <PushReminderCard />
-      </template>
-
-      <!-- Pantalla Calendario -->
-      <CalendarView
-        v-else-if="activeTab === 'calendario'"
-        :year="selectedYear"
-        :month="selectedMonth"
-        :logs="monthLogs"
-        :loading="loadingMonth"
-        :today="today"
-        :saving-date="savingDate"
-        @prev-month="changeMonth(-1)"
-        @next-month="changeMonth(1)"
-        @select-day="openEditDay"
+      <EditLogModal
+        :log="editingLog"
+        :is-saving="Boolean(savingDate)"
+        @close="closeEditDay"
+        @confirm="confirmEditDay"
       />
-    </main>
 
-    <EditLogModal
-      :log="editingLog"
-      :is-saving="Boolean(savingDate)"
-      @close="closeEditDay"
-      @confirm="confirmEditDay"
-    />
-
-    <BottomNav
-      :active-tab="activeTab"
-      @select="handleSelectTab"
-    />
+      <BottomNav
+        :active-tab="activeTab"
+        @select="handleSelectTab"
+      />
+    </template>
   </div>
 </template>

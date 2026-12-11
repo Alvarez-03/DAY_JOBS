@@ -5,7 +5,8 @@ const supabaseUrl = Deno.env.get('SUPABASE_URL')!
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY')!
 const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY')!
-const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:alvareztigreros2006@gmail.com.com'
+const vapidSubject =
+  Deno.env.get('VAPID_SUBJECT') || 'mailto:alvareztigreros2006@gmail.com'
 
 webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey)
 
@@ -13,38 +14,62 @@ const supabase = createClient(supabaseUrl, serviceRoleKey)
 
 Deno.serve(async () => {
   try {
-    const { data: subscriptions, error } = await supabase
-      .from('push_subscriptions')
-      .select('*')
+    // Fecha actual ajustada a hora de Colombia (America/Bogota)
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+    }).format(new Date())
 
-    if (error) {
-      return new Response(JSON.stringify({ error: error.message }), {
+    // 1. Usuarios que ya registraron hoy
+    const { data: todayLogs, error: logsError } = await supabase
+      .from('work_logs')
+      .select('user_id')
+      .eq('work_date', today)
+
+    if (logsError) {
+      return new Response(JSON.stringify({ error: logsError.message }), {
         status: 500,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json' },
       })
     }
 
-    // Fecha actual ajustada a hora de Colombia (America/Bogota)
-    const today = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Bogota'
-    }).format(new Date())
+    const answeredUserIds = new Set(
+      (todayLogs || []).map((row) => row.user_id).filter(Boolean)
+    )
+
+    // 2. Suscripciones push registradas en todos los dispositivos
+    const { data: subscriptions, error: subsError } = await supabase
+      .from('push_subscriptions')
+      .select('id, user_id, endpoint, p256dh, auth, device_name')
+
+    if (subsError) {
+      return new Response(JSON.stringify({ error: subsError.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
 
     const payload = JSON.stringify({
       title: '¿Has ido a trabajar hoy?',
       body: 'Toca Sí o No para registrar tu día.',
-      date: today
+      date: today,
     })
 
     let sent = 0
+    let skippedAnswered = 0
     let removed = 0
 
     for (const sub of subscriptions || []) {
+      if (sub.user_id && answeredUserIds.has(sub.user_id)) {
+        skippedAnswered++
+        continue
+      }
+
       const pushSubscription = {
         endpoint: sub.endpoint,
         keys: {
           p256dh: sub.p256dh,
-          auth: sub.auth
-        }
+          auth: sub.auth,
+        },
       }
 
       try {
@@ -55,19 +80,28 @@ Deno.serve(async () => {
           await supabase.from('push_subscriptions').delete().eq('id', sub.id)
           removed++
         } else {
-          console.error('Error enviando push:', err)
+          console.error(
+            `Error enviando push (${sub.device_name || sub.id}):`,
+            err
+          )
         }
       }
     }
 
-    return new Response(JSON.stringify({ ok: true, sent, removed }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    })
+    return new Response(
+      JSON.stringify({ ok: true, today, sent, skippedAnswered, removed }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    )
   } catch (err: any) {
-    return new Response(JSON.stringify({ error: err?.message || 'Error inesperado' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' }
-    })
+    return new Response(
+      JSON.stringify({ error: err?.message || 'Error inesperado' }),
+      {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    )
   }
 })
